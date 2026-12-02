@@ -9,24 +9,34 @@ from dashboard.data import _parse_staff, _split
 from src.pipeline import helpers
 
 # trained in the predict_anime_score repo; unpickling it needs anime_transformers.py at the root of this repo
-MODEL_PATH = "model/pipe.pkl"
+MODEL_PATH = "model/pipe.joblib"
 # error of the model on the 2026 works it never saw, in score points
-TEST_RMSE = 7.28
-# columns, in order, of the clean csv the model was trained with (predict_anime_score/notebooks/clean.ju.py)
+TEST_RMSE = 6.69
+# the relation columns of build_row, in the order the model saw them
+RELATIONS = [r.lower() for r in anilist.RELATIONS]
+# columns, in order, of the clean csv the model was trained with (predict_anime_score/notebooks/clean.ipynb)
 FEATURES = [
-    "type", "episodes", "episode_duration_min", "source", "release_season", "release_year", "main_staff",
-    "is_adult", "main_studios", "genres", "tags", "has_english_title", "n_streaming_sites", "n_studios_involved",
+    "type", "episodes", "episode_duration_min", "source", "release_season", "release_year", "main_studios", "genres",
+    "tags", "country_of_origin", *[f"is_{r}" for r in RELATIONS], "main_staff", "streaming_sites", "is_adult",
+    "has_english_title", "n_streaming_sites", "n_studios_involved",
 ]
-LIST_FEATURES = ["main_staff", "main_studios", "genres", "tags"]
+LIST_FEATURES = ["main_studios", "genres", "tags", "main_staff", "streaming_sites"]
+# the training data merged the streaming sites that appear under more than one name
+SITE_ALIAS = {"primevideo": "amazonprimevideo", "wetv": "tencentvideo", "iq": "iqiyi", "youkutv": "youku",
+              "bilibilitv": "bilibili", "star": "disneyplus"}
+# the countries the model saw, the rest get no country at all
+COUNTRIES = ["JP", "CN"]
 # music videos are left out, the model never saw one
 TYPES = ["TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL"]
 # the sources AniList reports by default and the model saw; a missing one is UNKNOWN, as in training
 SOURCES = ["MANGA", "ORIGINAL", "LIGHT_NOVEL", "VISUAL_NOVEL", "VIDEO_GAME", "OTHER", "UNKNOWN"]
-REQUIRED = ["type", "source", "episodes", "season", "season_year", "has_english_title", "is_adult"]
-# AniList lists staff by relevance, the training data kept about the first five
-N_STAFF = 5
+# episodes and duration can be missing, the model fills them with the median of the format
+REQUIRED = ["type", "source", "season", "season_year", "country_of_origin", "has_english_title", "is_adult"]
+# AniList lists staff by relevance, the fetch keeps the first ten as it did for the training data
+N_STAFF = 10
 LIST_FIELDS = ["genres", "tags", "studios", "main_studios", "main_staff", "streaming_sites"]
-BLANK = {field: None for field in REQUIRED + ["duration"]} | {field: [] for field in LIST_FIELDS}
+# relations is a list of RELATIONS keys, the relations the work has
+BLANK = {field: None for field in REQUIRED + ["episodes", "duration"]} | {field: [] for field in LIST_FIELDS + ["relations"]}
 
 
 def clean_string(name):
@@ -54,13 +64,19 @@ def fetch(title, work_type):
         return pd.DataFrame()
 
     df = pd.DataFrame([anilist.build_row(m) for m in medias])
-    # the training data counted every external link (official site, socials...), not only the streaming ones
-    df["streaming_sites"] = [anilist.join(list(dict.fromkeys(l["site"] for l in m["externalLinks"]))) for m in medias]
     return helpers.fill_season(helpers.fill_season_year(helpers.clean_invalid(df)))
 
 
 def _int(value):
     return None if pd.isna(value) else int(value)
+
+
+def _staff_names(value):
+    """'Name (Role; eps 1-3);Name2 (Role)' -> ['Name', 'Name2'], roles removed before splitting as in training,
+    since a role can hold a ';'"""
+    if not isinstance(value, str):
+        return []
+    return [n for n in dict.fromkeys(n.strip(" )") for n in _split(re.sub(r"\([^)]*\)", "", value))) if n]
 
 
 def from_anilist(row):
@@ -74,7 +90,9 @@ def from_anilist(row):
         "season_year": _int(row["season_year"]),
         "has_english_title": bool(pd.notna(row["english_title"])),
         "is_adult": bool(row["is_adult"]),
-        "main_staff": list(dict.fromkeys(name for name, _ in _parse_staff(row["main_staff"])[:N_STAFF])),
+        "country_of_origin": row["country_of_origin"],
+        "relations": [r for r in RELATIONS if pd.notna(row[r])],
+        "main_staff": _staff_names(row["main_staff"]),
     } | {field: _split(row[field]) for field in LIST_FIELDS if field != "main_staff"}
 
 
@@ -87,10 +105,12 @@ def _joined(names):
 
 
 def to_features(work):
-    """work -> the one row DataFrame the model expects, transformed like clean.ju.py does"""
+    """work -> the one row DataFrame the model expects, transformed like clean.ipynb does"""
+    # not deduplicated after the aliases, as in training
+    sites = [SITE_ALIAS.get(s, s) for s in clean_names(work["streaming_sites"])]
     row = {
         "type": work["type"],
-        "episodes": float(work["episodes"]),
+        "episodes": np.nan if work["episodes"] is None else float(work["episodes"]),
         "episode_duration_min": np.nan if work["duration"] is None else float(work["duration"]),
         "source": work["source"],
         "release_season": work["season"],
@@ -101,8 +121,11 @@ def to_features(work):
         # hentai was dropped in training, is_adult carries the same information
         "genres": _joined([g for g in clean_names(work["genres"]) if g != "hentai"]),
         "tags": _joined(clean_names(work["tags"])),
+        "country_of_origin": work["country_of_origin"],
+        **{f"is_{r}": int(r in work["relations"]) for r in RELATIONS},
+        "streaming_sites": _joined(sites),
         "has_english_title": int(work["has_english_title"]),
-        "n_streaming_sites": len(clean_names(work["streaming_sites"])),
+        "n_streaming_sites": len(sites),
         "n_studios_involved": len(clean_names(work["studios"])),
     }
     # object, so a list column that is only nan still works with the encoders' .str
@@ -132,10 +155,13 @@ def suggestions(path):
 if __name__ == "__main__":
     assert clean_names(["Slice of Life", "slice-of-life", "  ", "Kyoto Animation"]) == ["kyotoanimation", "sliceoflife"]
     assert invalid_names(["MAPPA", "!!"]) == ["!!"]
-    features = to_features(BLANK | {"type": "TV", "source": "MANGA", "episodes": 12, "season": "FALL",
-                                    "season_year": 2026, "has_english_title": True, "is_adult": False,
-                                    "genres": ["Hentai", "Action"], "streaming_sites": ["Bilibili TV", "bilibili tv"]})
-    assert features["genres"].item() == "action" and features["n_streaming_sites"].item() == 1
-    assert pd.isna(features["main_staff"].item()) and pd.isna(features["episode_duration_min"].item())
-    print("ok", predict(BLANK | {"type": "TV", "source": "MANGA", "episodes": 12, "season": "FALL",
-                                 "season_year": 2026, "has_english_title": True, "is_adult": False}))
+    base = BLANK | {"type": "TV", "source": "MANGA", "season": "FALL", "season_year": 2026, "country_of_origin": "JP",
+                    "has_english_title": True, "is_adult": False}
+    features = to_features(base | {"genres": ["Hentai", "Action"], "relations": ["sequel"],
+                                   "streaming_sites": ["Bilibili TV", "bilibili", "Prime Video"]})
+    assert list(features.columns) == list(model().feature_names_in_)
+    assert features["genres"].item() == "action" and features["n_streaming_sites"].item() == 3
+    assert features["streaming_sites"].item() == "bilibili;bilibili;amazonprimevideo"
+    assert features["is_sequel"].item() == 1 and features["is_prequel"].item() == 0
+    assert pd.isna(features["main_staff"].item()) and pd.isna(features["episodes"].item())
+    print("ok", predict(base), predict(base | {"episodes": 13}))

@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from dashboard import components as ui, predict
-from dashboard.data import _pretty
+from dashboard.data import RELATIONS, _pretty
 from src.pipeline.helpers import SEASON_NAMES
 
 CONFIG = json.loads(Path("config.json").read_text())
@@ -16,12 +16,15 @@ STEPS = [
     ("source", "Source material", "What is it based on?",
      "If AniList shows a more specific source (novel, web novel, doujinshi...) pick the closest one or Other."),
     ("episodes", "Episodes", "How many episodes will it have?",
-     "Movies have 1. If it hasn't been announced, use your best guess: most TV seasons have 12 or 13."),
+     "Movies have 1. Leave it empty if it hasn't been announced, the model fills it with the usual count of its format."),
     ("duration", "Minutes per episode", "How long is each episode, in minutes?",
      "Leave it empty if you don't know, the model fills it with the usual length of its format."),
     ("season", "Season", "In which season does it start?",
      "Winter is January to March, Spring April to June, Summer July to September and Fall October to December."),
     ("season_year", "Year", "In which year does it start?", "The year of that season."),
+    ("country_of_origin", "Country", "Where is it from?", "The model only saw Japanese and Chinese works."),
+    ("relations", "Relations", "How is it related to other works?",
+     "As listed under **Relations** on the AniList page, pick every one that applies. Leave it empty if it stands alone."),
     ("has_english_title", "English title", "Does it have an official English title?",
      "Only an English title shown on its AniList page counts."),
     ("is_adult", "Adult", "Is it adult (18+) content?", "Only hentai is adult on AniList, ecchi works are not."),
@@ -33,12 +36,12 @@ STEPS = [
      "producers and licensors. Only how many there are is used. Type a name to add one that isn't in the list."),
     ("main_studios", "Main studios", "Which of them are the main studios?",
      "The ones listed under **Studios** on the AniList page (not under Producers), usually a single animation studio."),
-    ("main_staff", "Top staff", "Who are its top 5 staff?",
-     "The first five people of the **Staff** section on AniList, usually the original creator, director, series "
-     "composition, character design and music. Type a name to add one that isn't in the list."),
-    ("streaming_sites", "External links", "Which external links does it have?",
-     "Every link under **External & Streaming links** on AniList: streaming sites, but also the official site and "
-     "social accounts, the model was trained counting all of them. Only how many there are is used."),
+    ("main_staff", "Top staff", f"Who are its top {predict.N_STAFF} staff?",
+     f"The first {predict.N_STAFF} people of the **Staff** section on AniList, usually the original creator, director, "
+     "series composition, character design and music. Type a name to add one that isn't in the list."),
+    ("streaming_sites", "Streaming sites", "Where can it be streamed?",
+     "The streaming sites under **External & Streaming links** on AniList (Crunchyroll, Netflix, bilibili...), not the "
+     "official site or social accounts. Type a name to add one that isn't in the list."),
 ]
 LABELS = {field: label for field, label, _, _ in STEPS}
 
@@ -49,7 +52,9 @@ st.session_state.setdefault("pred_step", 0)
 
 def describe(field, value):
     if value is None:
-        return "Don't know" if field == "duration" else "-"
+        return "Don't know" if field in ("episodes", "duration") else "-"
+    if field == "relations":
+        value = [RELATIONS[r] for r in value]
     if isinstance(value, bool):
         return "Yes" if value else "No"
     if isinstance(value, list):
@@ -86,21 +91,26 @@ def start_over():
 def ask(field, question, value):
     """the single input of a manual step, starting at value"""
     key = f"pred_in_{field}"
-    if field in ("type", "source", "season"):
-        options = {"type": predict.TYPES, "source": predict.SOURCES, "season": SEASON_NAMES}[field]
+    if field in ("type", "source", "season", "country_of_origin"):
+        options = {"type": predict.TYPES, "source": predict.SOURCES, "season": SEASON_NAMES,
+                   "country_of_origin": predict.COUNTRIES}[field]
         return st.segmented_control(question, options, default=value, key=key,
                                     format_func=lambda v: "Don't know" if v == "UNKNOWN" else _pretty(v))
     if field in ("has_english_title", "is_adult"):
         return st.segmented_control(question, [True, False], default=value, key=key,
                                     format_func=lambda v: "Yes" if v else "No")
     if field == "episodes":
-        return st.number_input(question, min_value=1, max_value=2000, step=1, value=value, key=key)
+        return st.number_input(question, min_value=1, max_value=2000, step=1, value=value, key=key,
+                               placeholder="Don't know")
     if field == "duration":
         return st.number_input(question, min_value=1, max_value=240, step=1, value=value, key=key,
                                placeholder="Don't know")
     if field == "season_year":
         return st.number_input(question, min_value=1940, max_value=date.today().year + 5, step=1,
                                value=value or date.today().year, key=key)
+
+    if field == "relations":
+        return st.multiselect(question, predict.RELATIONS, default=value, key=key, format_func=RELATIONS.get)
 
     work = st.session_state.pred_work
     if field == "main_studios":
@@ -127,8 +137,8 @@ def error_in(field, value):
 
 
 ui.hero("Lab", "Score predictor", "Estimate the AniList mean score (0-100) of a work before it airs, from what is "
-        "known about it in advance.", [f"Typical error ±{predict.TEST_RMSE:.0f} points",
-                                       "Trained on finished Japanese works up to 2025"])
+        "known about it in advance.", [f"Typical error ±{predict.TEST_RMSE:.1f} points",
+                                       "Trained on finished Japanese and Chinese works up to 2025"])
 
 mode = st.segmented_control("How do you want to enter the work?", [SEARCH, MANUAL], required=True, key="pred_mode")
 
@@ -169,8 +179,8 @@ if mode == SEARCH:
     st.markdown(f"#### {ui.esc(row['title'])}")
     st.caption(" · ".join(describe(field, work[field]) for field in ["type", "season", "season_year", "source"])
                + f" · {_pretty(row['status'])}")
-    if row["country_of_origin"] != "JP":
-        st.warning("This work isn't Japanese and the model only saw Japanese works, take the prediction with a grain "
+    if row["country_of_origin"] not in predict.COUNTRIES:
+        st.warning("This work isn't Japanese or Chinese and the model only saw those, take the prediction with a grain "
                    "of salt.", icon=":material/public:")
 
     missing = predict.missing(work)

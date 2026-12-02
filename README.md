@@ -163,16 +163,16 @@ Scores are the ones from AniList.
 | **Community** | Your list against AniList users: popularity against favorites, the most dropped and most loved works, completion rate by format and the hidden gems of your list. |
 | **Explorer** | Every work on your list in a table, choose the columns, sort them and download it as CSV. |
 | **Airing** | What is airing now, and what this and next season bring, sorted by popularity with links to AniList. It has its own filters, and in **This season** also one for the airing status. |
-| **Score predictor** | Estimates the AniList mean score of a work. Search it on AniList, or enter it step by step (format, source, episodes, season, studios, staff, genres, tags...) for a work that isn't there yet. |
+| **Score predictor** | Estimates the AniList mean score of a work. Search it on AniList, or enter it step by step (format, source, episodes, season, country, relations, studios, staff, genres, tags, streaming sites...) for a work that isn't there yet. |
 
 ### Score predictor
 
-The predictor uses a machine learning model trained on the AniList data, its typical error is about 7 points (on a 0-100
+The predictor uses a machine learning model trained on the AniList data, its typical error is about 6.7 points (on a 0-100
 scale) on works it never saw. To see how it was trained head over to
 [predict-anime-score](https://github.com/Andres-pixel35/predict-anime-score).
 
 > [!WARNING]
-> The model lives in `model/pipe.pkl` and needs `anime_transformers.py` to load, so keep that file at the root of the
+> The model lives in `model/pipe.joblib` and needs `anime_transformers.py` to load, so keep that file at the root of the
 > repository.
 
 ## Configuration

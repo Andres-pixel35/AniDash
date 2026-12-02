@@ -1,9 +1,16 @@
+import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 
 
 def _count_values(series: pd.Series) -> pd.Series:
     return series.str.split(";").explode().value_counts()
+
+
+def _names_out(est, input_features, extra):
+    """Output names: input features minus `est.column`, then `extra` (same order as transform)."""
+    features = est.feature_names_in_ if input_features is None else input_features
+    return np.array([c for c in features if c != est.column] + extra, dtype=object)
 
 
 class MultiLabelEncoder(BaseEstimator, TransformerMixin):
@@ -17,6 +24,7 @@ class MultiLabelEncoder(BaseEstimator, TransformerMixin):
         self.add_size = add_size
 
     def fit(self, X, y=None):
+        self.feature_names_in_ = X.columns.to_numpy(dtype=object)
         self.counts_ = _count_values(X[self.column])
         self.keep_ = self.counts_[self.counts_ >= self.min_count].index.tolist()
         return self
@@ -40,6 +48,11 @@ class MultiLabelEncoder(BaseEstimator, TransformerMixin):
             )
         return pd.concat([X, encoded], axis=1).drop(columns=[self.column])
 
+    def get_feature_names_out(self, input_features=None):
+        extra = [f"{self.prefix}_{v}" for v in self.keep_]
+        extra += [f"{self.prefix}_other"] * self.add_other + [f"{self.prefix}_size"] * self.add_size
+        return _names_out(self, input_features, extra)
+
 
 class StaffEncoder(BaseEstimator, TransformerMixin):
     """Staff -> staff_wellknown / staff_other / staff_unknown (missing)."""
@@ -52,6 +65,7 @@ class StaffEncoder(BaseEstimator, TransformerMixin):
         self.min_count = min_count
 
     def fit(self, X, y=None):
+        self.feature_names_in_ = X.columns.to_numpy(dtype=object)
         counts = _count_values(X[self.column])
         self.keep_ = set(counts[counts >= self.min_count].index)
         return self
@@ -67,6 +81,9 @@ class StaffEncoder(BaseEstimator, TransformerMixin):
         dummies.index = X.index
         return pd.concat([X, dummies], axis=1).drop(columns=[self.column])
 
+    def get_feature_names_out(self, input_features=None):
+        return _names_out(self, input_features, [f"{self.prefix}_{c}" for c in self.CATEGORIES])
+
 
 class MedianByTypeImputer(BaseEstimator, TransformerMixin):
     """Fill NaN in `column` with the train median of the row's `type_column` group.
@@ -79,6 +96,7 @@ class MedianByTypeImputer(BaseEstimator, TransformerMixin):
         self.type_column = type_column
 
     def fit(self, X, y=None):
+        self.feature_names_in_ = X.columns.to_numpy(dtype=object)
         self.global_median_ = X[self.column].median()
         self.medians_ = X.groupby(self.type_column)[self.column].median()
         return self
@@ -88,3 +106,7 @@ class MedianByTypeImputer(BaseEstimator, TransformerMixin):
         fill = X[self.type_column].map(self.medians_).fillna(self.global_median_)
         X[self.column] = X[self.column].fillna(fill)
         return X
+
+    def get_feature_names_out(self, input_features=None):
+        features = self.feature_names_in_ if input_features is None else input_features
+        return np.asarray(features, dtype=object)
