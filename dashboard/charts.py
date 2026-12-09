@@ -45,16 +45,15 @@ def show(chart):
     if _rows(chart) == 0:
         st.info("Nothing to show here with the current data.", icon=":material/bar_chart_off:")
         return
-    # no grid inside the plot, only the x and y axis lines
-    axis = {"grid": False, "domain": True}
+    # no grid inside the plot, only the x and y axis lines. Streamlit's faded label gray is hard to read in both
+    # modes: too light on Latte, too dim on Mocha, where the near-white Streamlit used before 1.68 reads best
+    label = "#E6EAF1" if _dark() else ink()
+    axis = {"grid": False, "domain": True, "labelColor": label, "titleColor": label}
     if _dark():
         # config.toml holds the Latte chart colors for both modes, the chart's own config wins over it
         categorical = [tone(color) for color in st.get_option("theme.chartCategoricalColors")]
         chart = chart.configure_range(category=categorical, ramp=DARK_RAMP)
-    else:
-        # Streamlit's faded label gray is too light on the Latte background
-        axis.update(labelColor=ink(), titleColor=ink())
-        chart = chart.configure_legend(labelColor=ink(), titleColor=ink())
+    chart = chart.configure_legend(labelColor=label, titleColor=label)
     chart = chart.configure_axis(**axis)
     st.altair_chart(chart, width="stretch")
 

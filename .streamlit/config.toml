@@ -19,6 +19,11 @@ textColor = "#CDD6F4"
 linkColor = "#89B4FA"
 borderColor = "#313244"
 dataframeHeaderBackgroundColor = "#181825"
+# Streamlit's own dark grays before 1.68 (its newer defaults are warm beige): the subheader dividers and the gray
+# badges. Set together, since an unset grayTextColor is derived from grayColor
+grayColor = "#555867"
+grayBackgroundColor = "rgba(128, 132, 149, 0.2)"
+grayTextColor = "rgba(250, 250, 250, 0.6)"
 
 [theme.light]
 primaryColor = "#8839EF"
